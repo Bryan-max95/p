@@ -6,7 +6,7 @@ import { billToSchema } from '../pay/billing-details';
 import { assertStoreganiseEnabled, assertStoreganiseTestCustomer, StoreganiseIntegrationError } from './config';
 import { getUser, sgId } from './records';
 import { storeganiseGet } from './client';
-import { storeganiseBookingReturn } from './browser-entry';
+import { methodReturnUrl, validateMethodReturn } from './payment-method-return';
 import { bridgeHash } from './bridge-protocol';
 
 export interface MethodSession {
@@ -31,10 +31,7 @@ export async function resolveMethodOwner(value: unknown) {
   const siteId = ids.siteId ?? (configured ? sgId.parse(configured) : sites.length === 1 ? sites[0].id : undefined);
   if (!siteId) throw new StoreganiseIntegrationError('PAYMENT_SITE_REQUIRED', 409);
   if (!sites.some(site => site.id === siteId)) throw new StoreganiseIntegrationError('STOREGANISE_SITE_MISMATCH', 403);
-  const target = storeganiseBookingReturn(ids.returnUrl);
-  if (target && (target.pathname !== '/account/billing' || target.search || target.hash)) {
-    throw new StoreganiseIntegrationError('INVALID_STOREGANISE_RETURN_URL', 403);
-  }
+  const target = validateMethodReturn(ids.returnUrl);
   return { ...config, user, siteId, returnUrl: target?.href ?? new URL('/account/billing', config.url.origin).href };
 }
 
@@ -58,7 +55,28 @@ export async function createMethodSession(owner: Awaited<ReturnType<typeof resol
 
 export function publicMethodSession(session: MethodSession) {
   return { id: session.id, purpose: 'payment_method' as const, clientName: session.client_name,
-    status: session.status, returnUrl: session.return_url };
+    status: session.status, returnUrl: methodReturnUrl(session.return_url) };
+}
+
+/** Confirm persisted ownership before telling the browser that registration finished.
+ * Only display metadata leaves this function; the gateway token stays server-side. */
+export async function verifiedPublicMethodSession(session: MethodSession) {
+  const response = publicMethodSession(session);
+  if (session.status !== 'saved') return { ...response, savedMethod: undefined };
+  const stored = session.method_id ? await query<{
+    id: string; brand: string; last4: string; exp_month: number; exp_year: number;
+  }>(`SELECT id,brand,last4,exp_month,exp_year FROM pay_saved_methods
+    WHERE id=$1 AND customer_id=$2 AND site_id=$3 AND api_origin=$4 AND environment=$5`,
+  [session.method_id, session.customer_id, session.site_id, session.api_origin, session.environment]) : undefined;
+  const method = stored?.rows[0];
+  if (!method || !/^\d{4}$/.test(method.last4) || !Number.isInteger(method.exp_month) ||
+      method.exp_month < 1 || method.exp_month > 12 || !Number.isInteger(method.exp_year) ||
+      method.exp_year < 2000 || method.exp_year > 2099) {
+    // An inconsistent storage result must not trigger another bank registration.
+    return { ...response, status: 'uncertain', savedMethod: undefined };
+  }
+  return { ...response, returnUrl: methodReturnUrl(session.return_url, true), savedMethod: { id: method.id, brand: method.brand, last4: method.last4,
+    expMonth: method.exp_month, expYear: method.exp_year } };
 }
 
 export async function exchangeMethodToken(token: string) {
@@ -110,7 +128,7 @@ export async function savePaymentMethod(session: MethodSession, value: unknown) 
     await client.query("UPDATE pay_method_sessions SET status='registering' WHERE id=$1", [row.id]);
     return { row, token };
   });
-  if (!claimed.token) return publicMethodSession(claimed.row);
+  if (!claimed.token) return verifiedPublicMethodSession(claimed.row);
   const { row, token } = claimed;
   let registered;
   try {
@@ -121,7 +139,7 @@ export async function savePaymentMethod(session: MethodSession, value: unknown) 
     await query('UPDATE pay_method_sessions SET status=$2 WHERE id=$1', [row.id, definite ? 'open' : 'uncertain']);
     throw new StoreganiseIntegrationError(definite ? 'PAYMENT_METHOD_PROVIDER_REJECTED' : 'METHOD_REGISTRATION_PENDING', definite ? 422 : 409);
   }
-  return transaction(async client => {
+  const saved = await transaction(async client => {
     const method = await client.query<{ id: string }>(`INSERT INTO pay_saved_methods
       (id,customer_id,site_id,api_origin,environment,gateway_token,brand,last4,exp_month,exp_year,cardholder)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
@@ -131,6 +149,7 @@ export async function savePaymentMethod(session: MethodSession, value: unknown) 
       token.brand, token.last4, Number(token.expirationMonth), Number(token.expirationYear), `${data.billTo.firstName} ${data.billTo.lastName}`]);
     const updated = await client.query<MethodSession>(`UPDATE pay_method_sessions SET status='saved',method_id=$2,gateway_reference=$3 WHERE id=$1 RETURNING *`,
       [row.id, method.rows[0].id, registered.transactionId]);
-    return publicMethodSession(updated.rows[0]);
+    return updated.rows[0];
   });
+  return verifiedPublicMethodSession(saved);
 }

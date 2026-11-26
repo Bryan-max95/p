@@ -2,7 +2,7 @@ import { cookies } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { assertSameOrigin } from '@/lib/pay/http';
-import { exchangeMethodToken, getMethodSession, methodCaptureContext, publicMethodSession, savePaymentMethod } from '@/lib/storeganise/payment-methods';
+import { exchangeMethodToken, getMethodSession, methodCaptureContext, verifiedPublicMethodSession, savePaymentMethod } from '@/lib/storeganise/payment-methods';
 import { integrationErrorResponse } from '@/lib/storeganise/webhook';
 
 export const runtime = 'nodejs';
@@ -17,7 +17,7 @@ async function authenticated(req: NextRequest) {
   return getMethodSession(id, access);
 }
 export async function GET(req: NextRequest) {
-  try { return NextResponse.json({ session: publicMethodSession(await authenticated(req)) }, { headers }); }
+  try { return NextResponse.json({ session: await verifiedPublicMethodSession(await authenticated(req)) }, { headers }); }
   catch { return NextResponse.json({ error: 'INVALID_OR_EXPIRED_SESSION' }, { status: 401, headers }); }
 }
 export async function POST(req: NextRequest) {
@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
       const result = await exchangeMethodToken(token);
       (await cookies()).set(cookieName(result.session.id), result.accessToken, { httpOnly: true,
         secure: new URL(process.env.PAY_PUBLIC_URL!).protocol === 'https:', sameSite: 'strict', path: '/', maxAge: 1800 });
-      return NextResponse.json({ session: publicMethodSession(result.session) }, { headers });
+      return NextResponse.json({ session: await verifiedPublicMethodSession(result.session) }, { headers });
     }
     const session = await authenticated(req);
     if (body.operation === 'capture-context') return NextResponse.json(await methodCaptureContext(session), { headers });

@@ -10,6 +10,9 @@ export async function handleBillingList(payload: Record<string, unknown>) {
       ORDER BY created_at DESC`, [userId, url.origin, environment, siteId || null]);
   return result.rows.map(method => ({ id: method.id, type: 'card', brand: method.brand, last4: method.last4,
     expMonth: method.exp_month, expYear: method.exp_year,
+    // The native portal reads snake_case/expiry; custom apps use camelCase.
+    exp_month: method.exp_month, exp_year: method.exp_year,
+    expiry: { month: String(method.exp_month).padStart(2, '0'), year: String(method.exp_year) },
     card: { number: `************${method.last4}`, scheme: method.brand, name: method.cardholder,
       expiry: { month: String(method.exp_month).padStart(2, '0'), year: String(method.exp_year) } } }));
 }

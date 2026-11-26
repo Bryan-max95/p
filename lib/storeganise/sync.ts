@@ -124,7 +124,44 @@ export async function syncStoreganiseSession(sessionId: string): Promise<void> {
       payment = matchingPayment();
       if (!payment) { await saveProgress(delivery,'review','STOREGANISE_WRITE_UNCONFIRMED'); return; }
     }
-    if (invoice.state !== 'paid' || Math.abs(invoice.balance) > 0.00001) {
+    // Storeganise records an external payment separately from "Mark as paid".
+    // The official Management Portal uses PUT /invoices/{id} {state:'paid'}
+    // only when the balance is exactly zero. This does not collect another payment.
+    if (invoice.state !== 'paid' && invoice.balance === 0 && accountInvoiceStates.includes(invoice.state)) {
+      if (session.status !== 'succeeded' || !session.gateway_transaction_id ||
+        session.gateway_transaction_id !== delivery.transaction_id || Number(amount) <= 0 || payment.amount !== Number(amount)) {
+        throw new StoreganiseIntegrationError('STOREGANISE_PAYMENT_MISMATCH');
+      }
+      const paymentId = payment.id;
+      const invoiceId = binding.invoiceId;
+      const readBoundInvoice = async () => {
+        const fresh = accountInvoice ? await getAccountInvoice(invoiceId) : { ...await getInvoice(invoiceId), entries: [] };
+        if (accountInvoice) assertAccountInvoiceBinding(session, fresh);
+        if (fresh.id !== binding.invoiceId || fresh.owner.id !== binding.customerId || fresh.siteId !== binding.siteId ||
+          fresh.deleted || (!accountInvoice && fresh.unitRentalId !== binding.rentalId)) {
+          throw new StoreganiseIntegrationError('STOREGANISE_IDENTITY_MISMATCH');
+        }
+        if ((fresh.currency && fresh.currency !== 'USD') || (fresh.currencyCode && fresh.currencyCode !== 'USD')) {
+          throw new StoreganiseIntegrationError('STOREGANISE_CURRENCY_MISMATCH');
+        }
+        return fresh;
+      };
+      // Re-read immediately before changing state. A payment removed, replaced
+      // or altered since our previous read must never finalize this invoice.
+      invoice = await readBoundInvoice();
+      payment = matchingPayment();
+      if (!payment || payment.id !== paymentId || payment.amount !== Number(amount)) throw new StoreganiseIntegrationError('STOREGANISE_PAYMENT_MISMATCH');
+      if (invoice.balance !== 0 || (invoice.state !== 'paid' && !accountInvoiceStates.includes(invoice.state))) {
+        await saveProgress(delivery,'review','STOREGANISE_BALANCE_NOT_SETTLED',payment.id); return;
+      }
+      if (invoice.state !== 'paid') {
+        await storeganiseRequest(`/invoices/${binding.invoiceId}`, 'PUT', { state: 'paid' });
+        invoice = await readBoundInvoice();
+        payment = matchingPayment();
+        if (!payment || payment.id !== paymentId || payment.amount !== Number(amount)) throw new StoreganiseIntegrationError('STOREGANISE_PAYMENT_MISMATCH');
+      }
+    }
+    if (invoice.state !== 'paid' || invoice.balance !== 0) {
       await saveProgress(delivery,'review','STOREGANISE_BALANCE_NOT_SETTLED',payment.id); return;
     }
     if (accountInvoice) {

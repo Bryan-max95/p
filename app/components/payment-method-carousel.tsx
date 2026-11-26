@@ -6,7 +6,11 @@ import CompanyLogo from './company-logo';
 import { SecureCardFields, type SecureCardHandle } from './secure-card-fields';
 import { BillingDetailsFields, readBillingDetails } from './billing-details-fields';
 
-interface Session { id: string; purpose: 'payment_method'; clientName: string; status: string; returnUrl: string }
+interface Session {
+  id: string; purpose: 'payment_method'; clientName: string; status: string; returnUrl: string;
+  savedMethod?: { id: string; brand: string; last4: string; expMonth: number; expYear: number };
+}
+const confirmed = (session: Session) => session.status === 'saved' && Boolean(session.savedMethod);
 async function request<T>(body?: unknown): Promise<T> {
   const id = window.sessionStorage.getItem('pay-method-session-id');
   const response = await fetch('/api/pay/payment-method', { method: body === undefined ? 'GET' : 'POST',
@@ -30,7 +34,7 @@ export default function PaymentMethodCarousel() {
   const submitting = useRef(false);
   const contextRequest = useCallback(() => request<{ captureContext: string; clientLibrary: string; clientLibraryIntegrity: string }>({ operation: 'capture-context' }), []);
   useEffect(() => {
-    if (session?.status !== 'saved') return;
+    if (!session || !confirmed(session)) return;
     const timer = window.setTimeout(() => window.location.assign(session.returnUrl), 5000);
     return () => window.clearTimeout(timer);
   }, [session]);
@@ -47,7 +51,8 @@ export default function PaymentMethodCarousel() {
       if (!active) return;
       window.sessionStorage.setItem('pay-method-session-id', result.session.id);
       setSession(result.session);
-      if (result.session.status === 'saved') setStep(3);
+      if (confirmed(result.session)) setStep(3);
+      else if (result.session.status !== 'open') setError('Estamos verificando el registro. No vuelvas a enviar la tarjeta; vuelve a Billing para consultar su estado.');
     }).catch(() => { if (active) setError('El enlace venció o no es válido. Vuelve a tu cuenta y abre Añadir método de pago nuevamente.'); });
     return () => { active = false; };
   }, []);
@@ -60,14 +65,16 @@ export default function PaymentMethodCarousel() {
       const values = new FormData(form);
       const token = await card.current.tokenize(String(values.get('month')), String(values.get('year')));
       const result = await request<{ session: Session }>({ operation: 'save', token, billTo: readBillingDetails(form) });
-      setSession(result.session); setStep(3);
+      setSession(result.session);
+      if (!confirmed(result.session)) throw new Error('METHOD_REGISTRATION_PENDING');
+      setStep(3);
     } catch {
       // Recover a completed registration if only its HTTP response was lost.
       try {
         const result = await request<{ session: Session }>();
         setSession(result.session);
-        if (result.session.status === 'saved') { setStep(3); return; }
-        setError(['registering', 'uncertain'].includes(result.session.status)
+        if (confirmed(result.session)) { setStep(3); return; }
+        setError(['registering', 'uncertain', 'saved'].includes(result.session.status)
           ? 'Estamos verificando el registro. No vuelvas a enviar la tarjeta; vuelve a Billing para consultar su estado.'
           : 'No se pudo guardar la tarjeta. Revisa los datos e inténtalo nuevamente. Si continúa, comunícate con Roatan Self Storage.');
       } catch { setError('No se pudo confirmar el registro. Vuelve a Billing para revisar tus métodos de pago.'); }
@@ -90,7 +97,7 @@ export default function PaymentMethodCarousel() {
         {session && step === 1 && <div className="space-y-5">
           <h2 className="text-xl font-bold">Confirma tu cuenta</h2><p>{session.clientName}</p>
           <p>Este proceso guarda una tarjeta. No cobra ni modifica una reserva. Tu banco puede verificar la tarjeta mediante una autorización de importe cero.</p>
-          <button type="button" onClick={() => setStep(2)} className="w-full rounded-xl bg-[#1F5C4F] p-3 font-bold text-white">Continuar a datos de tarjeta</button>
+          <button type="button" disabled={session.status !== 'open'} onClick={() => setStep(2)} className="w-full rounded-xl bg-[#1F5C4F] p-3 font-bold text-white disabled:opacity-50">Continuar a datos de tarjeta</button>
         </div>}
         {session && step === 2 && <form onSubmit={save} className="space-y-5">
           <h2 className="text-xl font-bold">Información de tarjeta</h2>
@@ -104,7 +111,10 @@ export default function PaymentMethodCarousel() {
           <button disabled={!ready || busy || session.status !== 'open'} className="w-full rounded-xl bg-[#1F5C4F] p-3 font-bold text-white disabled:opacity-50">{busy ? 'Guardando tarjeta…' : 'Guardar tarjeta'}</button>
           <button type="button" disabled={busy} onClick={() => setStep(1)}>Volver a mi cuenta</button>
         </form>}
-        {session && step === 3 && <div className="space-y-4 text-center" role="status"><h2 className="text-2xl font-bold text-emerald-800">Tarjeta guardada</h2><p>Tu método de pago está registrado. Volverás a Billing en 5 segundos.</p><p>No se cobró ninguna reserva.</p></div>}
+        {session && step === 3 && confirmed(session) && <div className="space-y-4 text-center" role="status"><h2 className="text-2xl font-bold text-emerald-800">Tarjeta guardada</h2>
+          <p className="font-bold">{session.savedMethod!.brand} ···· {session.savedMethod!.last4}</p>
+          <p>Vencimiento: {String(session.savedMethod!.expMonth).padStart(2, '0')}/{session.savedMethod!.expYear}</p>
+          <p>Tu método de pago está registrado. Volverás a Billing en 5 segundos.</p><p>No se cobró ninguna reserva.</p></div>}
         {session && <a href={session.returnUrl} rel="noreferrer" className="block text-center font-bold text-[#1F5C4F] underline">Volver a Billing</a>}
         <p className="text-xs text-center text-slate-500">Los campos de tarjeta están protegidos por CyberSource. No guardamos el número completo ni el CVV.</p>
       </section>

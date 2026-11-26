@@ -5,6 +5,7 @@ import { storeganiseGet, storeganiseRequest } from './client';
 import { assertStoreganiseEnabled, StoreganiseIntegrationError } from './config';
 import { BRIDGE_FIELD, BRIDGE_TTL_SECONDS, assertBridgeField, bridgeHash, bridgeToken } from './bridge-protocol';
 import { createMethodSession, resolveMethodOwner } from './payment-methods';
+import { validateMethodReturn } from './payment-method-return';
 
 interface Grant {
   id: string; customer_id: string; site_id: string; token_hash: string; api_origin: string;
@@ -57,8 +58,8 @@ export async function prepareMethodBridge(input: { userId: string; siteId?: stri
 export async function redeemMethodBridge(input: { grantId: string; token: string; clientNonce: string; siteId: string; returnUrl: string }, origin: string) {
   configuration();
   const config = assertStoreganiseEnabled();
-  const target = new URL(input.returnUrl);
-  if (target.origin !== origin || target.pathname !== '/account/billing' || target.search || target.hash || target.username || target.password) {
+  const target = validateMethodReturn(input.returnUrl, origin);
+  if (!target) {
     throw new StoreganiseIntegrationError('INVALID_STOREGANISE_RETURN_URL', 403);
   }
   const grant = await transaction(async client => {

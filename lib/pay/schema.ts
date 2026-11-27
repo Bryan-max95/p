@@ -114,6 +114,9 @@ CREATE TABLE IF NOT EXISTS pay_saved_methods (
   cardholder text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE(api_origin,environment,customer_id,site_id,gateway_token)
 );
+ALTER TABLE pay_method_sessions ADD COLUMN IF NOT EXISTS registration_result jsonb;
+ALTER TABLE pay_method_sessions ADD COLUMN IF NOT EXISTS registration_error text;
+ALTER TABLE pay_method_sessions ADD COLUMN IF NOT EXISTS registration_diagnostic_id uuid;
 CREATE TABLE IF NOT EXISTS pay_method_bridge_grants (
   id uuid PRIMARY KEY, token_hash text UNIQUE NOT NULL, customer_id text NOT NULL,
   site_id text NOT NULL, api_origin text NOT NULL, environment text NOT NULL,

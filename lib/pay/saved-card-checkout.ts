@@ -8,6 +8,7 @@ import { assertStoreganiseEnabled, StoreganiseIntegrationError } from '../storeg
 import { getUser } from '../storeganise/records';
 import { verifyStoreganiseCheckout } from '../storeganise/checkout';
 import { SavedCardGateway } from '../cybersource/saved-card-gateway';
+import { recoverMethodRegistrations } from '../storeganise/payment-methods';
 
 export interface SavedMethod {
   id: string; gateway_token: string; brand: string; last4: string;
@@ -40,6 +41,7 @@ function assertOpen(session: SessionRow) {
 export async function listCheckoutMethods(session: SessionRow) {
   const binding = assertSavedSession(session);
   if ((await getUser(session.customer_id)).isDisabled) throw new StoreganiseIntegrationError('CUSTOMER_DISABLED', 403);
+  await recoverMethodRegistrations({ customer_id: session.customer_id, site_id: binding.siteId, api_origin: binding.apiOrigin, environment: session.environment });
   const result = await query<SavedMethod>(`SELECT id,brand,last4,exp_month,exp_year FROM pay_saved_methods
     WHERE customer_id=$1 AND site_id=$2 AND api_origin=$3 AND environment=$4 ORDER BY created_at DESC`,
   [session.customer_id, binding.siteId, binding.apiOrigin, session.environment]);

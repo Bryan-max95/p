@@ -4,7 +4,7 @@ import { query, transaction } from '../pay/db';
 import { storeganiseGet, storeganiseRequest } from './client';
 import { assertStoreganiseEnabled, StoreganiseIntegrationError } from './config';
 import { BRIDGE_FIELD, BRIDGE_TTL_SECONDS, assertBridgeField, bridgeHash, bridgeToken } from './bridge-protocol';
-import { createMethodSession, resolveMethodOwner } from './payment-methods';
+import { createMethodSession, resolveMethodOwner, recoverMethodRegistrations } from './payment-methods';
 import { validateMethodReturn } from './payment-method-return';
 
 interface Grant {
@@ -86,6 +86,7 @@ async function consumeMethodGrant(input: MethodGrantInput, origin: string) {
  * enables automatic charging. Only masked persisted metadata is returned. */
 export async function listMethodBridge(input: MethodGrantInput, origin: string) {
   const { grant, owner } = await consumeMethodGrant(input, origin);
+  await recoverMethodRegistrations({ customer_id: owner.user.id, site_id: owner.siteId, api_origin: grant.api_origin, environment: grant.environment });
   const result = await query<{ id: string; brand: string; last4: string; exp_month: number; exp_year: number }>(
     `SELECT id,brand,last4,exp_month,exp_year FROM pay_saved_methods
       WHERE customer_id=$1 AND site_id=$2 AND api_origin=$3 AND environment=$4

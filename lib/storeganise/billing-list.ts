@@ -4,6 +4,7 @@ export async function handleBillingList(payload: Record<string, unknown>) {
   const { url, environment } = assertStoreganiseEnabled();
   assertStoreganiseTestCustomer(userId);
   if ((await getUser(userId)).isDisabled) throw new StoreganiseIntegrationError('CUSTOMER_DISABLED', 403);
+  await recoverMethodRegistrations({ customer_id: userId, site_id: siteId || undefined, api_origin: url.origin, environment });
   const result = await query<{ id: string; brand: string; last4: string; exp_month: number; exp_year: number; cardholder: string }>(
     `SELECT id,brand,last4,exp_month,exp_year,cardholder FROM pay_saved_methods
       WHERE customer_id=$1 AND api_origin=$2 AND environment=$3 AND ($4::text IS NULL OR site_id=$4)
@@ -21,4 +22,5 @@ import { z } from 'zod';
 import { query } from '../pay/db';
 import { sgId, getUser } from './records';
 import { assertStoreganiseEnabled, assertStoreganiseTestCustomer, StoreganiseIntegrationError } from './config';
+import { recoverMethodRegistrations } from './payment-methods';
 

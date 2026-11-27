@@ -5,7 +5,7 @@ import { isStoreganiseCustomerOrigin } from '@/lib/storeganise/customer-origins'
 import { StoreganiseIntegrationError } from '@/lib/storeganise/config';
 import { bridgeInput } from '@/lib/storeganise/bridge-protocol';
 import { limitBridgeRequests, prepareProfileBridge, redeemProfileBridge } from '@/lib/storeganise/bridge';
-import { prepareMethodBridge, redeemMethodBridge } from '@/lib/storeganise/payment-method-bridge';
+import { prepareMethodBridge, redeemMethodBridge, listMethodBridge } from '@/lib/storeganise/payment-method-bridge';
 import { prepareInvoiceBridge, redeemInvoiceBridge } from '@/lib/storeganise/invoice-bridge';
 import { describeBridgeFailure, type BridgeStage } from '@/lib/storeganise/bridge-diagnostics';
 
@@ -62,6 +62,7 @@ export async function POST(req: NextRequest) {
       : input.operation === 'prepare_payment_method' ? await prepareMethodBridge(input)
       : input.operation === 'prepare_invoice' ? await prepareInvoiceBridge(input)
       : input.operation === 'redeem_invoice' ? await redeemInvoiceBridge(input, origin)
+      : input.operation === 'list_payment_methods' ? await listMethodBridge(input, origin)
       : await redeemMethodBridge(input, origin);
     return NextResponse.json(result, { headers });
   } catch (error) {

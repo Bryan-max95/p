@@ -55,7 +55,11 @@ export async function prepareMethodBridge(input: { userId: string; siteId?: stri
   return { prepared: true as const };
 }
 
-export async function redeemMethodBridge(input: { grantId: string; token: string; clientNonce: string; siteId: string; returnUrl: string }, origin: string) {
+type MethodGrantInput = { grantId: string; token: string; clientNonce: string; siteId: string; returnUrl: string };
+
+/** Shared single-use proof. Both listing and adding require the owner's private
+ * profile grant; the anonymous prepare response never contains card metadata. */
+async function consumeMethodGrant(input: MethodGrantInput, origin: string) {
   configuration();
   const config = assertStoreganiseEnabled();
   const target = validateMethodReturn(input.returnUrl, origin);
@@ -75,6 +79,28 @@ export async function redeemMethodBridge(input: { grantId: string; token: string
     return row;
   });
   const owner = await resolveMethodOwner({ userId: grant.customer_id, siteId: grant.site_id, returnUrl: input.returnUrl });
+  return { grant, owner };
+}
+
+/** Billing-only display fallback. Never modifies native billing sources or
+ * enables automatic charging. Only masked persisted metadata is returned. */
+export async function listMethodBridge(input: MethodGrantInput, origin: string) {
+  const { grant, owner } = await consumeMethodGrant(input, origin);
+  const result = await query<{ id: string; brand: string; last4: string; exp_month: number; exp_year: number }>(
+    `SELECT id,brand,last4,exp_month,exp_year FROM pay_saved_methods
+      WHERE customer_id=$1 AND site_id=$2 AND api_origin=$3 AND environment=$4
+      ORDER BY created_at DESC LIMIT 100`, [owner.user.id, owner.siteId, grant.api_origin, grant.environment]);
+  const metadata = z.object({ id: z.string().uuid(), brand: z.string().min(1).max(40), last4: z.string().regex(/^\d{4}$/),
+    exp_month: z.number().int().min(1).max(12), exp_year: z.number().int().min(2000).max(2099) });
+  return { methods: result.rows.map(row => {
+    const method = metadata.parse(row);
+    return { id: method.id, type: 'card' as const, brand: method.brand, last4: method.last4,
+      expMonth: method.exp_month, expYear: method.exp_year };
+  }) };
+}
+
+export async function redeemMethodBridge(input: MethodGrantInput, origin: string) {
+  const { grant, owner } = await consumeMethodGrant(input, origin);
   const result = await createMethodSession(owner);
   await query('UPDATE pay_method_bridge_grants SET session_id=$2 WHERE id=$1', [grant.id, result.sessionId]);
   return { url: result.url };

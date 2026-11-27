@@ -4,6 +4,7 @@ import React, { useRef, useState } from 'react';
 import Image from 'next/image';
 import PayTransition from './pay-transition';
 import CompanyLogo from './company-logo';
+import { SavedCardPayment, type SavedCheckoutContext } from './saved-card-payment';
 import Link from 'next/link';
 import { 
   motion, 
@@ -25,7 +26,7 @@ import {
   Check
 } from 'lucide-react';
 import { SecureCardFields, type SecureCardHandle, type CardBrand } from './secure-card-fields';
-import { usePaymentSession } from '@/hooks/use-payment-session';
+import { usePaymentSession, paymentRequest } from '@/hooks/use-payment-session';
 import { paymentFailureMessage } from '@/lib/pay/payment-feedback';
 import { BillingDetailsFields, readBillingDetails } from './billing-details-fields';
 import { chargeLabel as formatChargeLabel, chargeDisclosure } from '@/lib/pay/amount-display';
@@ -217,10 +218,12 @@ export default function PaymentCarousel({ manualEnabled = false }: { manualEnabl
   const [fieldsReady,setFieldsReady]=useState(false);
   const [cardError,setCardError]=useState<string | null>(null);
   const [tokenizing,setTokenizing]=useState(false);
+  const [usingSavedCard, setUsingSavedCard] = useState(false);
+  const [savedCardBusy, setSavedCardBusy] = useState(false);
   const tokenizingRef=useRef(false);
   const secureFields=useRef<SecureCardHandle>(null);
   const receiptData = payment.session?.receipt ?? null;
-  const isProcessing=payment.busy || tokenizing || payment.preparingManual;
+  const isProcessing=payment.busy || tokenizing || savedCardBusy || payment.preparingManual;
   const visibleStep = receiptData ? 3 : currentStep;
 
   // Format expiration date MM/YY
@@ -709,7 +712,15 @@ export default function PaymentCarousel({ manualEnabled = false }: { manualEnabl
                 </div>
 
                 {/* Formulario de Tarjeta con inputs de alta seguridad */}
-                <form onSubmit={handleCardPayment} className="space-y-4">
+                {payment.session && <SavedCardPayment session={payment.session} language={lang}
+                  active={usingSavedCard} onActiveChange={setUsingSavedCard} onBusyChange={setSavedCardBusy}
+                  disabled={payment.busy || !payment.canPay}
+                  onStart={async body => paymentRequest<SavedCheckoutContext>('/api/pay/saved-cards/context', { ...body, language: lang })}
+                  onPay={body => payment.paySaved({ ...body, ...(payment.session?.requiresReservationConfirmation ? { confirmReservation: true } : {}) })}
+                  error={payment.requestError ? (lang === 'es' ? 'No se inició el pago con esta tarjeta. Revisa la factura o selecciona otra tarjeta.' : 'Payment was not started. Review your invoice or choose another card.')
+                    : payment.pending ? (lang === 'es' ? 'Verificando el pago. No repitas la operación.' : 'Verifying payment. Do not submit again.')
+                    : payment.session.status === 'declined' ? paymentFailureMessage(payment.session.failureCode ?? payment.session.failureReason, payment.session.gatewayStatus, lang) : undefined} />}
+                {!usingSavedCard && <form onSubmit={handleCardPayment} className="space-y-4">
                   <SecureCardFields ref={secureFields} preview={manualEntry} language={lang} numberLabel={t.labelCardNumber} securityLabel={t.labelCvv} onReady={setFieldsReady} onBrand={setDetectedBrand} expiration={expirationField}>
 
                   {/* Nombre en la tarjeta */}
@@ -803,7 +814,7 @@ export default function PaymentCarousel({ manualEnabled = false }: { manualEnabl
                     </button>
                   </div>
 
-                </form>
+                </form>}
 
 
               </motion.div>

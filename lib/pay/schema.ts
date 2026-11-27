@@ -129,4 +129,12 @@ CREATE TABLE IF NOT EXISTS pay_invoice_bridge_grants (
   session_id uuid REFERENCES pay_sessions(id), created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS pay_invoice_bridge_customer ON pay_invoice_bridge_grants(api_origin,customer_id,expires_at);
+CREATE TABLE IF NOT EXISTS pay_saved_card_contexts (
+  id uuid PRIMARY KEY, session_id uuid NOT NULL REFERENCES pay_sessions(id),
+  method_id uuid NOT NULL REFERENCES pay_saved_methods(id), capture_context text NOT NULL,
+  amount numeric(14,2) NOT NULL, currency text NOT NULL,
+  expires_at timestamptz NOT NULL, claimed_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS pay_saved_card_context_session ON pay_saved_card_contexts(session_id,created_at);
 `;

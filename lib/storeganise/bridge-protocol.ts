@@ -14,6 +14,8 @@ export const bridgeInput = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('prepare_payment_method'), userId: sgId, siteId: sgId.optional() }).strict(),
   z.object({ operation: z.literal('redeem_payment_method'), grantId: z.string().uuid(), token,
     clientNonce: token, siteId: sgId, returnUrl: z.string().url().max(2000) }).strict(),
+  z.object({ operation: z.literal('list_payment_methods'), grantId: z.string().uuid(), token,
+    clientNonce: token, siteId: sgId, returnUrl: z.string().url().max(2000) }).strict(),
   z.object({ operation: z.literal('prepare'), userId: sgId, orderId: sgId }).strict(),
   z.object({ operation: z.literal('redeem'), grantId: z.string().uuid(), token,
     clientNonce: token, orderId: sgId, returnUrl: z.string().url().max(2000) }).strict(),

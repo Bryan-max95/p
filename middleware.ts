@@ -4,12 +4,12 @@ import { gatewayEndpoints } from './lib/cybersource/environment';
 export function middleware(request: NextRequest) {
   const nonce = btoa(crypto.randomUUID());
   const dev = process.env.NODE_ENV !== 'production';
-  const { flex, cardinal } = gatewayEndpoints();
+  const { flex, cardinal, api } = gatewayEndpoints();
   const policy = [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ''} ${flex}`,
-    `frame-src 'self' ${flex} ${cardinal}`,
-    `connect-src 'self' ${flex}${dev ? ' ws: wss:' : ''}`,
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ''} ${flex} ${api}`,
+    `frame-src 'self' ${flex} ${cardinal} ${api}`,
+    `connect-src 'self' ${flex} ${api}${dev ? ' ws: wss:' : ''}`,
     "img-src 'self' data: https://cdn.simpleicons.org https://www.baccredomatic.com",
     "style-src 'self' 'unsafe-inline'", "font-src 'self' data:",
     "base-uri 'self'", "object-src 'none'", "frame-ancestors 'self'",

@@ -276,3 +276,6 @@ export function assertAuthenticationUrl(value: string, environment: GatewayEnvir
   const url = new URL(value);
   if (url.origin !== gatewayEndpoints(environment).cardinal || url.username || url.password) throw new Error('Unexpected authentication URL');
 }
+
+// Shared by the isolated saved-card adapter; existing payment methods stay unchanged.
+export { request as cyberSourceRequest, verifyCaptureContext };

@@ -97,6 +97,7 @@ export function usePaymentSession(manualEnabled = false) {
   const inFlight = useRef(false);
   const initialRequest = useRef<Promise<PaymentResponse | null> | null>(null);
   const transientToken = useRef<string | null>(null);
+  const savedCardAuthentication = useRef(false);
 
   const acceptResponse = useCallback((result: PaymentResponse) => {
     setSession(result.session);
@@ -230,7 +231,9 @@ export function usePaymentSession(manualEnabled = false) {
         'STOREGANISE_PAY_DISABLED','STOREGANISE_SANDBOX_INSTANCE_REQUIRED','STOREGANISE_INSTANCE_ENVIRONMENT_MISMATCH',
         'STOREGANISE_CUSTOMER_LOGIN_REQUIRED','STOREGANISE_RESERVATION_PENDING','STOREGANISE_RESERVATION_REFRESH_REQUIRED',
         'STOREGANISE_RESERVATION_ACTION_REQUIRED','STOREGANISE_CURRENCY_MISMATCH','STOREGANISE_CARD_METHOD_NOT_CONFIGURED',
-        'STOREGANISE_RESERVATION_CONFIRMATION_REQUIRED','STOREGANISE_RESERVATION_SUBMIT_REVIEW_REQUIRED','STOREGANISE_IDENTITY_MISMATCH'].includes(failure.code)) {
+        'STOREGANISE_RESERVATION_CONFIRMATION_REQUIRED','STOREGANISE_RESERVATION_SUBMIT_REVIEW_REQUIRED','STOREGANISE_IDENTITY_MISMATCH',
+        'SAVED_CARD_NOT_AVAILABLE','SAVED_CARD_NOT_FOUND','SAVED_CARD_CONTEXT_INVALID','SAVED_CARD_CONTEXT_EXPIRED',
+        'SAVED_CARD_PAYMENT_NOT_STARTED','SAVED_CARD_PAYMENT_ALREADY_STARTED'].includes(failure.code)) {
         setRequestError(failure.code); setUncertain(false); return;
       }
       // This response is only emitted by the payment-start route before it can
@@ -276,15 +279,21 @@ export function usePaymentSession(manualEnabled = false) {
     interruptedAuthentication: session?.authenticationPending && !authentication,
     canPay: Boolean(session && session.currency === 'HNL' && ['open', 'ready', 'created', 'declined', 'failed'].includes(session.status) && !submitting && !pending && !authentication),
     refresh,
-    completeAuthentication: () => submit('/api/pay/authentication', { transientToken: transientToken.current, step: authentication?.step,
+    completeAuthentication: () => submit(savedCardAuthentication.current ? '/api/pay/saved-cards/authentication' : '/api/pay/authentication', { transientToken: transientToken.current, step: authentication?.step,
       ...(authentication?.transactionId ? { authenticationTransactionId: authentication.transactionId } : {}) }),
     restartAuthentication: async () => {
       const result = await submit('/api/pay/authentication/restart', {});
       if (result?.session.status === 'declined') window.location.reload();
     },
     pay: (body: unknown) => {
+      savedCardAuthentication.current = false;
       if (body && typeof body === 'object' && 'transientToken' in body && typeof body.transientToken === 'string') transientToken.current = body.transientToken;
       return submit('/api/pay/payments', body);
+    },
+    paySaved: (body: { transientToken: string; methodId: string; contextId: string; [key: string]: unknown }) => {
+      savedCardAuthentication.current = true;
+      transientToken.current = body.transientToken;
+      return submit('/api/pay/saved-cards/pay', body);
     },
   };
 }

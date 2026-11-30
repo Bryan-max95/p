@@ -5,13 +5,15 @@ import { handleBillingList } from '@/lib/storeganise/billing-list';
 import { handleBillingCharge } from '@/lib/storeganise/billing-charge';
 import { readStoreganiseWebhook,integrationErrorResponse } from '@/lib/storeganise/webhook';
 import { wakeStoreganiseDeliveries,retryDueStoreganiseDeliveries } from '@/lib/storeganise/sync';
-import { getInvoice,getRental,sgId } from '@/lib/storeganise/records';
+import { sgId } from '@/lib/storeganise/records';
+import { resolveStoreganiseWakeIds } from '@/lib/storeganise/delivery-events';
+import { ensureStoreganiseRecovery } from '@/lib/storeganise/delivery-dispatch';
 
 export const runtime='nodejs';
 export const maxDuration=60;
 export const dynamic='force-dynamic';
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'};
-const wakeEvents=new Set(['invoice.payments.updated','invoice.state.updated','invoice.deleted',
+const wakeEvents=new Set(['invoice.payments.updated','invoice.state.updated','invoice.updated','invoice.deleted',
   'job.unit_moveIn.created','job.unit_moveIn.started','job.unit_moveIn.completed','job.unit_moveIn.cancelled',
   'unitRental.invoice.created','unit.reserved','unit.occupied','unit.unassigned','unitRental.updated']);
 const wakeIds=z.object({invoiceId:sgId.optional(),jobId:sgId.optional(),unitId:sgId.optional(),unitRentalId:sgId.optional()});
@@ -29,7 +31,7 @@ export async function POST(req:NextRequest){
     if(event==='billing.list')return NextResponse.json(await handleBillingList(payload),{headers});
     if(event==='billing.charge')return NextResponse.json(await handleBillingCharge(),{status:409,headers});
     if(event&&wakeEvents.has(event)){
-      const ids=wakeIds.parse(payload.data);
+      let ids=wakeIds.parse(payload.data);
       // Some event producers use data.id for the event's entity. This only wakes
       // existing paid sessions; the worker still verifies records via the API.
       const entityId=sgId.safeParse(payload.data.id);
@@ -39,19 +41,12 @@ export async function POST(req:NextRequest){
         else if(event==='unitRental.updated')ids.unitRentalId??=entityId.data;
         else if(event.startsWith('unit.'))ids.unitId??=entityId.data;
       }
-      if(event==='unitRental.invoice.created'){
-        // Before binding, a paid reservation has neither invoiceId nor rentalId.
-        // Resolve the new invoice's exact move-in job so this event can wake it.
-        // Use explicit IDs: data.id is ambiguous for this composite event.
-        if(!ids.unitRentalId&&ids.invoiceId)ids.unitRentalId=(await getInvoice(ids.invoiceId)).unitRentalId;
-        if(ids.unitRentalId){
-          const rental=await getRental(ids.unitRentalId);
-          ids.jobId??=rental.moveInJobId;
-          ids.unitId??=rental.unitId;
-        }
-      }
-      await wakeStoreganiseDeliveries(ids);
-      after(()=>retryDueStoreganiseDeliveries());
+      ids=await resolveStoreganiseWakeIds(event,ids);
+      const sessions=await wakeStoreganiseDeliveries(ids);
+      after(async()=>{
+        await Promise.allSettled(sessions.map(id=>ensureStoreganiseRecovery(id)));
+        await retryDueStoreganiseDeliveries();
+      });
       return NextResponse.json({received:true},{headers});
     }
     return NextResponse.json({received:true,ignored:true},{headers});

@@ -32,8 +32,15 @@ async function saveProgress(delivery: Delivery, status: string, error?: string, 
 }
 
 /** Durable outbound delivery. This module never calls CyberSource or the fiscal Portal. */
-export async function syncStoreganiseSession(sessionId: string): Promise<void> {
+export async function syncStoreganiseSession(sessionId: string, options: { durableWorker?: boolean } = {}): Promise<void> {
   if (process.env.STOREGANISE_PAY_ENABLED !== 'true') return;
+  // Queue recovery before doing the immediate delivery. Vercel persists its
+  // timers, so closing the carousel cannot abandon a confirmed payment.
+  // A Workflow step already owns that recovery and must not enqueue itself.
+  if (process.env.VERCEL_DEPLOYMENT_ID && !options.durableWorker) {
+    try { await (await import('./delivery-dispatch')).ensureStoreganiseRecovery(sessionId); }
+    catch { console.error('[PAY_STOREGANISE_WORKFLOW]', { sessionId, code: 'RECOVERY_START_UNAVAILABLE' }); }
+  }
   const lease = crypto.randomUUID();
   const claimed = await query<Delivery>(`UPDATE storeganise_deliveries d SET lease_token=$2,
     lease_until=now()+interval '3 minutes',status='sending',attempt_count=attempt_count+1,updated_at=now()
@@ -75,7 +82,8 @@ export async function syncStoreganiseSession(sessionId: string): Promise<void> {
     } else {
       if (!binding.rentalId) throw new StoreganiseIntegrationError('STOREGANISE_IDENTITY_MISMATCH');
       const context = await invoiceContext(binding.invoiceId,binding.customerId,binding.jobId);
-      if (context.rental.id !== binding.rentalId || context.invoice.siteId !== binding.siteId || context.invoice.deleted ||
+      if (context.rental.id !== binding.rentalId || context.unit.id !== binding.unitId ||
+        context.invoice.siteId !== binding.siteId || context.invoice.deleted ||
         context.rental.endDate || ['ended','archived','cancelled','canceled'].includes(context.rental.state) ||
         ['blocked','archived','unassigned'].includes(context.unit.state)) {
         throw new StoreganiseIntegrationError('STOREGANISE_IDENTITY_MISMATCH');
@@ -101,7 +109,10 @@ export async function syncStoreganiseSession(sessionId: string): Promise<void> {
         // repeat a financial write based solely on an absent/eventually-consistent read.
         await saveProgress(delivery,'review','STOREGANISE_WRITE_UNCONFIRMED'); return;
       }
-      if (!(accountInvoice ? accountInvoiceStates : ['sent','overdue']).includes(invoice.state) || invoice.balance.toFixed(2) !== amount) {
+      if (['draft', 'pending'].includes(invoice.state)) {
+        await saveProgress(delivery, 'awaiting_reservation', 'STOREGANISE_INVOICE_PREPARING'); return;
+      }
+      if (!accountInvoiceStates.includes(invoice.state) || invoice.balance.toFixed(2) !== amount) {
         await saveProgress(delivery,'review','INVOICE_CHANGED_AFTER_PAYMENT'); return;
       }
       const writing = await query(`UPDATE storeganise_deliveries SET payment_write_started=true,updated_at=now()
@@ -190,10 +201,11 @@ export async function retryDueStoreganiseDeliveries() {
 
 /** Signed Storeganise state events wake existing deliveries; an event never proves payment. */
 export async function wakeStoreganiseDeliveries(ids: {invoiceId?: string; jobId?: string; unitId?: string; unitRentalId?: string}) {
-  if (!Object.values(ids).some(Boolean)) return;
-  await query(`UPDATE storeganise_deliveries d SET next_attempt_at=now(),status=CASE WHEN d.status IN ('active','invoice_paid') THEN 'pending' ELSE d.status END FROM pay_sessions s
+  if (!Object.values(ids).some(Boolean)) return [];
+  const result=await query<{session_id:string}>(`UPDATE storeganise_deliveries d SET next_attempt_at=now(),status='pending',last_error=NULL FROM pay_sessions s
     WHERE d.session_id=s.id AND s.status='succeeded' AND s.storeganise_context IS NOT NULL AND d.status<>'sandbox_only'
       AND (($1::text IS NOT NULL AND s.invoice_id=$1) OR ($2::text IS NOT NULL AND s.storeganise_context->>'jobId'=$2)
-        OR ($3::text IS NOT NULL AND s.unit_id=$3) OR ($4::text IS NOT NULL AND s.storeganise_context->>'rentalId'=$4))`,
+        OR ($3::text IS NOT NULL AND s.unit_id=$3) OR ($4::text IS NOT NULL AND s.storeganise_context->>'rentalId'=$4)) RETURNING d.session_id`,
   [ids.invoiceId??null,ids.jobId??null,ids.unitId??null,ids.unitRentalId??null]);
+  return result.rows.map(row=>row.session_id);
 }

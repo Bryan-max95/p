@@ -8,6 +8,9 @@ export interface StoreganiseContext {
   unitId: string; siteId: string; jobId?: string;
   unitTypeId?: string;
   selectedUnitId?: string;
+  // A reservation may be assigned another unit of the same quoted type when
+  // Storeganise confirms its own move-in job. Keep the original hint for audit.
+  provisionalUnitId?: string;
   reservationAuthentication?: 'customer-token' | 'signed-checkout' | 'profile-bridge';
   // Fixed when a new checkout is created. Never upgrades old sandbox receipts.
   sandboxActivation?: 'live-storeganise-v1';
